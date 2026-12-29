@@ -1,4 +1,4 @@
-const V="0.8.1";
+const V="0.9.0";
 class FWECard extends HTMLElement{
 constructor(){super();this.attachShadow({mode:"open"});this.history={temperature:[],humidity:[]};this.historyEntities="";this.historyFetched=0;this.historyLoading=false;this.pointerActive=false}
 static getStubConfig(){return{title:"FWEC2 Thermostat",temperature_step:.5,entities:{}}}
