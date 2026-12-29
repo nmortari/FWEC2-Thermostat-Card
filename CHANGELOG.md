@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.10.1
+- Keep unsaved group settings when switching thermostat tabs.
+
 ## 0.10.0
 - Import existing FWEC2 thermostat cards into the group card and assign each to a floor.
 - Show All Thermostats first, list thermostats vertically, and confirm Save Changes with Yes or No.

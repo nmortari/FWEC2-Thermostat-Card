@@ -89,7 +89,8 @@ Select a group and set only the parameters you want to change. **Keep current**
 leaves that parameter alone on each thermostat. **Save Changes** opens the
 **Save these settings?** popup with the selected thermostats and values.
 Choose **Yes** to send the commands or **No** to keep editing.
-Changing the selected group clears the draft.
+Switching groups keeps your unsaved values. The group selected when you open
+the confirmation determines which thermostats will receive those values.
 
 You can enable HA control in the same batch as other changes. Send **Release
 to thermostat** as a separate batch so it does not interrupt pending changes.

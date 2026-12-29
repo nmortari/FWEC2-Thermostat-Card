@@ -1,4 +1,4 @@
-const V="0.10.0";
+const V="0.10.1";
 class FWECard extends HTMLElement{
 constructor(){super();this.attachShadow({mode:"open"});this.history={temperature:[],humidity:[]};this.historyEntities="";this.historyFetched=0;this.historyLoading=false;this.pointerActive=false}
 static getStubConfig(){return{title:"FWEC2 Thermostat",temperature_step:.5,entities:{}}}
@@ -321,7 +321,7 @@ class FWEC2GroupCard extends HTMLElement {
       button.onclick = () => {
         if (button.dataset.scope === this.scope) return;
         this.scope = button.dataset.scope;
-        this.draft = {};
+        this.review = null;
         this.message = "";
         this.render();
         this.shadowRoot.querySelector('[aria-pressed="true"]')?.focus();
