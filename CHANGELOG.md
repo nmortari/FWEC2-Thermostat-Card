@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+- Import existing FWEC2 thermostat cards into the group card and assign each to a floor.
+- Show All Thermostats first, list thermostats vertically, and confirm Save Changes with Yes or No.
+
 ## 0.9.0
 - Add a separate FWEC2 Thermostat Group Card for Main Floor, Upstairs and All Thermostats.
 - Assign thermostats to one floor each using a dropdown and entity pickers in the visual card editor.

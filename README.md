@@ -54,9 +54,11 @@ Version 0.3.0 and newer supports Home Assistant's graphical card editor. Add or 
 ## Thermostat groups
 
 Choose **FWEC2 Thermostat Group Card** from **Add card**. It uses the same HACS
-installation as the individual card. In the visual editor, add a thermostat,
-choose **Main Floor** or **Upstairs** from the **Floor** dropdown, and use the
-entity pickers under **Thermostat controls** to select its five controls.
+installation as the individual card. In the visual editor, choose **Find
+existing FWEC2 cards**, select a thermostat from an accessible dashboard,
+choose its floor, and select **Add thermostat**. The editor copies the existing
+card's control entities and option mappings. You can also add a thermostat
+manually using the entity pickers under **Thermostat controls**.
 To move a thermostat, edit its existing entry and change its floor. Each
 thermostat can appear only once. **All Thermostats** includes every entry.
 The YAML example below uses the same settings.
@@ -84,8 +86,9 @@ thermostats:
 ```
 
 Select a group and set only the parameters you want to change. **Keep current**
-leaves that parameter alone on each thermostat. **Review changes** shows the
-selected thermostats and values. **Confirm & apply** sends the commands.
+leaves that parameter alone on each thermostat. **Save Changes** opens the
+**Save these settings?** popup with the selected thermostats and values.
+Choose **Yes** to send the commands or **No** to keep editing.
 Changing the selected group clears the draft.
 
 You can enable HA control in the same batch as other changes. Send **Release

@@ -1,4 +1,4 @@
-const V="0.9.0";
+const V="0.10.0";
 class FWECard extends HTMLElement{
 constructor(){super();this.attachShadow({mode:"open"});this.history={temperature:[],humidity:[]};this.historyEntities="";this.historyFetched=0;this.historyLoading=false;this.pointerActive=false}
 static getStubConfig(){return{title:"FWEC2 Thermostat",temperature_step:.5,entities:{}}}
@@ -42,7 +42,7 @@ console.info("FWEC2 Thermostat Card v"+V);
 
 // HACS loads this resource once for both dashboard card types.
 class FWEC2GroupCard extends HTMLElement {
-  static scopes = { main_floor: "Main Floor", upstairs: "Upstairs", all: "All Thermostats" };
+  static scopes = { all: "All Thermostats", main_floor: "Main Floor", upstairs: "Upstairs" };
   static fields = {
     ha_control: { label: "HA control", domain: "switch", choices: { on: "Enable", off: "Release to thermostat" } },
     mode: { label: "Mode", domain: "select", choices: { off: "Off", heating: "Heating", cooling: "Cooling" } },
@@ -53,6 +53,10 @@ class FWEC2GroupCard extends HTMLElement {
 
   static getStubConfig() {
     return { title: "Thermostat Groups", thermostats: [] };
+  }
+
+  static getConfigElement() {
+    return document.createElement("fwec2-thermostat-group-editor");
   }
 
   static getConfigForm() {
@@ -103,7 +107,7 @@ class FWEC2GroupCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.scope = "main_floor";
+    this.scope = "all";
     this.draft = {};
   }
 
@@ -131,7 +135,7 @@ class FWEC2GroupCard extends HTMLElement {
       }
     }
     this.config = { ...config, thermostats };
-    this.scope = thermostats[0]?.floor ?? "main_floor";
+    this.scope = "all";
     this.draft = {};
     this.review = null;
     this.message = "";
@@ -263,6 +267,9 @@ class FWEC2GroupCard extends HTMLElement {
     const escape = value => String(value ?? "").replace(/[&<>"']/g, char =>
       ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
     const targets = this.targets();
+    const thermostatList = targets.length
+      ? `<ul class="thermostats">${targets.map(item => `<li>${escape(item.name)}</li>`).join("")}</ul>`
+      : "<p>No thermostats in this group. Assign thermostats in the card configuration.</p>";
     const draftCount = Object.values(this.draft).filter(value => value !== "").length;
     const disabled = this.busy || !targets.length ? "disabled" : "";
     this.shadowRoot.innerHTML = `
@@ -273,6 +280,7 @@ class FWEC2GroupCard extends HTMLElement {
         h2{font-size:17px;margin:0 0 14px} p{font-size:13px;color:#c2c0bb;line-height:1.5}
         .scopes,.fields{display:grid;gap:6px}.scopes{grid-template-columns:repeat(3,minmax(0,1fr))}
         .fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 16px}
+        .thermostats{padding-inline-start:20px;margin:12px 0;color:#c2c0bb;font-size:13px;line-height:1.6}
         .field{display:grid;gap:6px;color:#c2c0bb;font-size:12px;min-width:0}.ha_control{grid-column:1/-1;color:#f2c94c}
         .cooling_setpoint{color:#75c8ef}.heating_setpoint{color:#f0a05f}
         button,select,input{font:inherit;color:#ecebe7;background:#232529;border:1px solid #ffffff1a;border-radius:11px;padding:10px;min-height:40px;min-width:0;color-scheme:dark}
@@ -287,7 +295,7 @@ class FWEC2GroupCard extends HTMLElement {
         <div class="scopes" role="group" aria-label="Thermostat group">
           ${Object.entries(scopes).map(([key, label]) => `<button data-scope="${key}" aria-pressed="${this.scope === key}" ${this.busy ? "disabled" : ""}>${label}</button>`).join("")}
         </div>
-        <p>${targets.length ? escape(targets.map(item => item.name).join(", ")) : "No thermostats in this group. Assign thermostats in the card configuration."}</p>
+        ${thermostatList}
         <div class="fields">
           ${Object.entries(fields).map(([key, field]) => `
             <label class="field ${key}">${field.label}
@@ -297,15 +305,15 @@ class FWEC2GroupCard extends HTMLElement {
             </label>`).join("")}
         </div>
         ${this.message ? `<p role="status">${escape(this.message)}</p>` : ""}
-        <footer><button class="primary" id="review" ${!draftCount || disabled ? "disabled" : ""}>Review changes</button></footer>
+        <footer><button class="primary" id="review" ${!draftCount || disabled ? "disabled" : ""}>Save Changes</button></footer>
       </article>
       <dialog aria-labelledby="confirm-title">
-        <h2 id="confirm-title">Confirm thermostat changes</h2>
+        <h2 id="confirm-title">Save these settings?</h2>
         ${this.review ? `<p><strong>${scopes[this.scope]}</strong> · ${targets.length} thermostat${targets.length === 1 ? "" : "s"}</p>
-          <p>${escape(targets.map(item => item.name).join(", "))}</p>
+          ${thermostatList}
           <dl>${Object.entries(this.draft).filter(([, value]) => value !== "").map(([key, value]) =>
             `<dt>${fields[key].label}</dt><dd>${escape(fields[key].choices?.[value] ?? value + " °C")}</dd>`).join("")}</dl>` : ""}
-        <footer><button id="cancel" autofocus>Cancel</button><button class="primary" id="confirm">Confirm &amp; apply</button></footer>
+        <footer><button id="cancel" autofocus>No</button><button class="primary" id="confirm">Yes</button></footer>
       </dialog>`;
     const root = this.shadowRoot;
     const reviewButton = root.getElementById("review");
@@ -341,6 +349,190 @@ class FWEC2GroupCard extends HTMLElement {
     root.getElementById("cancel").onclick = () => dialog.close();
     root.getElementById("confirm").onclick = () => this.apply();
   }
+}
+
+class FWEC2GroupEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this.formConfig = FWEC2GroupCard.getConfigForm();
+    this.candidates = [];
+  }
+
+  setConfig(config) {
+    this.config = config;
+    if (!this.form) this.buildEditor();
+    this.form.data = { ...config, thermostats: config.thermostats ?? [] };
+    this.updatePicker();
+  }
+
+  set hass(hass) {
+    this.h = hass;
+    if (this.form) this.form.hass = hass;
+  }
+
+  buildEditor() {
+    this.shadowRoot.innerHTML = `
+      <style>
+        section{display:grid;gap:8px;margin:8px 0 16px}
+        label{display:grid;gap:4px}
+        select,button{font:inherit;padding:8px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:6px}
+        button{justify-self:start}button:enabled{cursor:pointer}button:disabled{opacity:.5}
+        [hidden]{display:none}
+      </style>
+      <section aria-label="Import existing thermostats">
+        <button id="load" type="button">Find existing FWEC2 cards</button>
+        <span id="status" role="status"></span>
+        <label id="source-field" hidden>Existing thermostat<select id="source"></select></label>
+        <label id="floor-field" hidden>Floor<select id="floor"><option value="">Choose a floor</option>
+          <option value="main_floor">Main Floor</option><option value="upstairs">Upstairs</option>
+        </select></label>
+        <button id="import" type="button" hidden disabled>Add thermostat</button>
+      </section>
+      <ha-form></ha-form>`;
+    const root = this.shadowRoot;
+    this.form = root.querySelector("ha-form");
+    this.form.hass = this.h;
+    this.form.schema = this.formConfig.schema;
+    this.form.computeLabel = this.formConfig.computeLabel;
+    this.form.computeHelper = this.formConfig.computeHelper;
+    this.form.addEventListener("value-changed", event => {
+      event.stopPropagation();
+      this.saveConfig(event.detail.value);
+    });
+    root.getElementById("load").onclick = () => this.loadCards();
+    root.getElementById("source").onchange = () => this.updateImportButton();
+    root.getElementById("floor").onchange = () => this.updateImportButton();
+    root.getElementById("import").onclick = () => this.addThermostat();
+  }
+
+  saveConfig(changes) {
+    this.config = { ...this.config, ...changes };
+    this.form.data = this.config;
+    this.updatePicker();
+    this.dispatchEvent(new CustomEvent("config-changed", {
+      detail: { config: this.config }, bubbles: true, composed: true,
+    }));
+  }
+
+  static collectCards(node, dashboard, result) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) this.collectCards(item, dashboard, result);
+      return;
+    }
+    if (node.type === "custom:fwec2-thermostat-card") {
+      const entities = {};
+      for (const [key, { domain }] of Object.entries(FWEC2GroupCard.fields)) {
+        const id = node.entities?.[key];
+        if (typeof id !== "string" || !id.startsWith(domain + ".")) return;
+        entities[key] = id;
+      }
+      result.push({
+        dashboard,
+        thermostat: {
+          name: node.title || entities.ha_control.split(".")[1].replaceAll("_", " "),
+          entities,
+          ...(node.mode_options && { mode_options: { ...node.mode_options } }),
+          ...(node.fan_options && { fan_options: { ...node.fan_options } }),
+        },
+      });
+      return;
+    }
+    for (const child of Object.values(node)) this.collectCards(child, dashboard, result);
+  }
+
+  async loadCards() {
+    const root = this.shadowRoot;
+    const button = root.getElementById("load");
+    const status = root.getElementById("status");
+    button.disabled = true;
+    status.textContent = "Looking for existing cards…";
+    this.candidates = [];
+    this.updatePicker();
+    try {
+      const dashboards = new Map([["", "Default dashboard"]]);
+      const current = location.pathname.split("/")[1];
+      if (current) dashboards.set(current, "Current dashboard");
+      let unavailable = 0;
+      try {
+        const list = await this.h.callWS({ type: "lovelace/dashboards/list" });
+        for (const dashboard of list) if (dashboard.url_path)
+          dashboards.set(dashboard.url_path, dashboard.title || dashboard.url_path);
+      } catch {
+        unavailable++;
+      }
+      const sources = await Promise.allSettled(Array.from(dashboards, async ([path, name]) => ({
+        name,
+        config: await this.h.callWS({ type: "lovelace/config", ...(path && { url_path: path }) }),
+      })));
+      const found = [];
+      for (const source of sources) {
+        if (source.status === "fulfilled") {
+          FWEC2GroupEditor.collectCards(source.value.config, source.value.name, found);
+        } else if (source.reason?.code !== "config_not_found") {
+          unavailable++;
+        }
+      }
+      const unique = new Map();
+      for (const item of found) {
+        const key = JSON.stringify(item.thermostat.entities);
+        if (!unique.has(key)) unique.set(key, item);
+      }
+      this.candidates = Array.from(unique.values()).sort((a, b) =>
+        a.thermostat.name.localeCompare(b.thermostat.name));
+      this.updatePicker();
+      if (!this.candidates.length) status.textContent = "No configured FWEC2 cards found. You can choose the entities manually below.";
+      if (unavailable) status.textContent += " Some dashboards could not be read.";
+    } catch {
+      status.textContent = "Dashboard cards could not be loaded. Try again or choose the entities manually.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  updatePicker() {
+    const root = this.shadowRoot;
+    const source = root.getElementById("source");
+    const assigned = new Set((this.config?.thermostats ?? []).flatMap(item => Object.values(item.entities ?? {})));
+    source.replaceChildren(new Option("Choose a thermostat", ""));
+    let available = 0;
+    this.candidates.forEach(({ thermostat, dashboard }, index) => {
+      if (Object.values(thermostat.entities).some(id => assigned.has(id))) return;
+      source.add(new Option(thermostat.name + " · " + dashboard, String(index)));
+      available++;
+    });
+    for (const id of ["source-field", "floor-field", "import"]) {
+      root.getElementById(id).hidden = available === 0;
+    }
+    if (this.candidates.length || available) root.getElementById("status").textContent = available
+      ? available + " thermostat" + (available === 1 ? "" : "s") + " available to import."
+      : "All discovered thermostats have already been assigned.";
+    this.updateImportButton();
+  }
+
+  updateImportButton() {
+    const root = this.shadowRoot;
+    root.getElementById("import").disabled =
+      root.getElementById("source").value === "" || root.getElementById("floor").value === "";
+  }
+
+  addThermostat() {
+    const root = this.shadowRoot;
+    const source = root.getElementById("source").value;
+    const floor = root.getElementById("floor").value;
+    const thermostat = source === "" ? undefined : this.candidates[Number(source)]?.thermostat;
+    if (!thermostat || !["main_floor", "upstairs"].includes(floor)) return;
+    const existing = this.config.thermostats ?? [];
+    const used = new Set(existing.flatMap(item => Object.values(item.entities ?? {})));
+    if (Object.values(thermostat.entities).some(id => used.has(id))) return;
+    root.getElementById("floor").value = "";
+    this.saveConfig({ thermostats: [...existing, { ...thermostat, floor }] });
+  }
+}
+
+if (!customElements.get("fwec2-thermostat-group-editor")) {
+  customElements.define("fwec2-thermostat-group-editor", FWEC2GroupEditor);
 }
 
 if (!customElements.get("fwec2-thermostat-group-card")) {
