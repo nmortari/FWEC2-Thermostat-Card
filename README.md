@@ -50,3 +50,52 @@ Readings remain live while HA control is disabled. Commands are intentionally lo
 ## Visual editor
 
 Version 0.3.0 and newer supports Home Assistant's graphical card editor. Add or edit the card from the dashboard UI, expand **FWEC2 entities**, and select each entity from the filtered dropdowns. YAML remains available for advanced configuration.
+
+## Thermostat groups
+
+Choose **FWEC2 Thermostat Group Card** from **Add card**. It uses the same HACS
+installation as the individual card. In the visual editor, add a thermostat,
+choose **Main Floor** or **Upstairs** from the **Floor** dropdown, and use the
+entity pickers under **Thermostat controls** to select its five controls.
+To move a thermostat, edit its existing entry and change its floor. Each
+thermostat can appear only once. **All Thermostats** includes every entry.
+The YAML example below uses the same settings.
+
+```yaml
+type: custom:fwec2-thermostat-group-card
+title: Thermostat Groups
+thermostats:
+  - name: Living Room
+    floor: main_floor
+    entities:
+      ha_control: switch.living_room_home_assistant_control
+      mode: select.living_room_thermostat_state
+      fan_command: select.living_room_fan_control
+      cooling_setpoint: number.living_room_cooling_setpoint
+      heating_setpoint: number.living_room_heating_setpoint
+  - name: Bedroom
+    floor: upstairs
+    entities:
+      ha_control: switch.bedroom_home_assistant_control
+      mode: select.bedroom_thermostat_state
+      fan_command: select.bedroom_fan_control
+      cooling_setpoint: number.bedroom_cooling_setpoint
+      heating_setpoint: number.bedroom_heating_setpoint
+```
+
+Select a group and set only the parameters you want to change. **Keep current**
+leaves that parameter alone on each thermostat. **Review changes** shows the
+selected thermostats and values. **Confirm & apply** sends the commands.
+Changing the selected group clears the draft.
+
+You can enable HA control in the same batch as other changes. Send **Release
+to thermostat** as a separate batch so it does not interrupt pending changes.
+Targets must match each selected entity's Celsius range and step. Optional
+`mode_options` and `fan_options` maps can be specified per thermostat using
+the same option keys as the individual card.
+
+If an entity is unavailable or a value is unsupported at review time, the card
+blocks the batch. Commands are sent individually, so a failure during apply
+can leave some changes in place. The card reports service errors and **Commands
+sent** means Home Assistant accepted the calls. Check the individual card or
+thermostat diagnostics for device readback.

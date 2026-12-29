@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- Add a separate FWEC2 Thermostat Group Card for Main Floor, Upstairs and All Thermostats.
+- Assign thermostats to one floor each using a dropdown and entity pickers in the visual card editor.
+- Stage ownership, mode, fan and temperature changes and confirm the batch before sending commands.
+
 ## 0.1.0
 - Initial HACS-compatible release.
 - Mode, fan, setpoint, live reading, output, economy, dehumidification, and alarm display.

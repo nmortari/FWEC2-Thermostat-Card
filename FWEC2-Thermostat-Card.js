@@ -40,6 +40,319 @@ if(!customElements.get("fwec2-thermostat-card"))customElements.define("fwec2-the
 window.customCards=window.customCards||[];window.customCards.push({type:"fwec2-thermostat-card",name:"FWEC2 Thermostat Card",description:"Daikin FWEC2 control card",preview:true});
 console.info("FWEC2 Thermostat Card v"+V);
 
+// HACS loads this resource once for both dashboard card types.
+class FWEC2GroupCard extends HTMLElement {
+  static scopes = { main_floor: "Main Floor", upstairs: "Upstairs", all: "All Thermostats" };
+  static fields = {
+    ha_control: { label: "HA control", domain: "switch", choices: { on: "Enable", off: "Release to thermostat" } },
+    mode: { label: "Mode", domain: "select", choices: { off: "Off", heating: "Heating", cooling: "Cooling" } },
+    fan_command: { label: "Fan", domain: "select", choices: { automatic: "Automatic", low: "Low", medium: "Medium", high: "High" } },
+    cooling_setpoint: { label: "Cooling target", domain: "number" },
+    heating_setpoint: { label: "Heating target", domain: "number" },
+  };
+
+  static getStubConfig() {
+    return { title: "Thermostat Groups", thermostats: [] };
+  }
+
+  static getConfigForm() {
+    const entityFields = Object.fromEntries(Object.entries(this.fields).map(([key, field]) => [
+      key, { label: field.label, required: true, selector: { entity: { domain: field.domain } } },
+    ]));
+    return {
+      schema: [
+        { name: "title", selector: { text: {} } },
+        {
+          name: "thermostats",
+          selector: {
+            object: {
+              multiple: true,
+              label_field: "name",
+              description_field: "floor",
+              fields: {
+                name: { label: "Thermostat name", required: true, selector: { text: {} } },
+                floor: {
+                  label: "Floor",
+                  required: true,
+                  selector: {
+                    select: {
+                      mode: "dropdown",
+                      options: Object.entries(this.scopes)
+                        .filter(([value]) => value !== "all")
+                        .map(([value, label]) => ({ value, label })),
+                    },
+                  },
+                },
+                entities: {
+                  label: "Thermostat controls",
+                  required: true,
+                  selector: { object: { fields: entityFields } },
+                },
+              },
+            },
+          },
+        },
+      ],
+      computeLabel: ({ name }) => name === "title" ? "Title" : "Thermostats",
+      computeHelper: ({ name }) => name === "thermostats"
+        ? "Add each thermostat once and choose its floor. All Thermostats includes both floors."
+        : undefined,
+    };
+  }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this.scope = "main_floor";
+    this.draft = {};
+  }
+
+  setConfig(config) {
+    const thermostats = config.thermostats ?? [];
+    if (!Array.isArray(thermostats)) throw new Error("thermostats must be a list.");
+    const used = new Map();
+    for (const thermostat of thermostats) {
+      if (!thermostat?.name || !["main_floor", "upstairs"].includes(thermostat.floor))
+        throw new Error("Each thermostat needs a name and a floor of main_floor or upstairs.");
+      for (const [key, field] of Object.entries(FWEC2GroupCard.fields)) {
+        const entity = thermostat.entities?.[key];
+        if (typeof entity !== "string" || !entity.startsWith(field.domain + "."))
+          throw new Error(thermostat.name + ": choose a " + field.domain + " entity for " + field.label + ".");
+        const existing = used.get(entity);
+        if (existing) {
+          const floors = FWEC2GroupCard.scopes;
+          throw new Error(
+            "Each thermostat can belong to only one floor. “" + existing.name + "” (" +
+            floors[existing.floor] + ") and “" + thermostat.name + "” (" +
+            floors[thermostat.floor] + ") both use " + entity + ". Edit or remove the duplicate entry."
+          );
+        }
+        used.set(entity, thermostat);
+      }
+    }
+    this.config = { ...config, thermostats };
+    this.scope = thermostats[0]?.floor ?? "main_floor";
+    this.draft = {};
+    this.review = null;
+    this.message = "";
+    this.render();
+  }
+
+  set hass(hass) {
+    this.h = hass;
+    if (!this.shadowRoot.firstChild) this.render();
+  }
+
+  getCardSize() { return 6; }
+
+  targets() {
+    return this.config.thermostats.filter(thermostat => this.scope === "all" || thermostat.floor === this.scope);
+  }
+
+  entity(id) {
+    const item = this.h?.states?.[id];
+    if (!item || ["unknown", "unavailable"].includes(item.state)) throw new Error(id + " is unavailable.");
+    return item;
+  }
+
+  plan() {
+    const { fields } = FWEC2GroupCard;
+    const targets = this.targets();
+    const changes = Object.keys(fields)
+      .filter(key => this.draft[key] !== undefined && this.draft[key] !== "")
+      .map(key => [key, this.draft[key]]);
+    if (!targets.length || !changes.length) throw new Error("Select thermostats and enter at least one change.");
+    const requested = this.draft.ha_control;
+    const controls = changes.some(([key]) => key !== "ha_control");
+    // Some ESP configurations apply commands asynchronously. Releasing control
+    // in the same batch could stop pending thermostat changes from taking effect.
+    if (requested === "off" && controls)
+      throw new Error("Apply thermostat changes first. Release HA control in a separate batch.");
+    return targets.map(thermostat => {
+      const { entities, name } = thermostat;
+      const control = this.entity(entities.ha_control).state;
+      if (controls && control !== "on" && requested !== "on")
+        throw new Error(name + ": enable HA control in this batch or change its settings separately.");
+      const calls = [];
+      const add = (id, service, data = {}) =>
+        calls.push({ domain: id.split(".")[0], service, data: { entity_id: id, ...data } });
+      if (requested === "on" && control !== "on") add(entities.ha_control, "turn_on");
+      for (const [key, value] of changes) {
+        if (key === "ha_control") continue;
+        const id = entities[key];
+        const { attributes } = this.entity(id);
+        if (fields[key].domain === "number") {
+          const number = Number(value);
+          const { min, max, step, unit_of_measurement: unit } = attributes;
+          const increments = (number - min) / step;
+          if (unit !== "°C" || ![number, min, max, step].every(Number.isFinite) || step <= 0 ||
+              number < min || number > max || Math.abs(increments - Math.round(increments)) > 0.000001)
+            throw new Error(name + ": " + fields[key].label + " requires a supported °C value (" + min + "–" + max + ", step " + step + ").");
+          add(id, "set_value", { value: number });
+        } else {
+          const overrides = key === "mode" ? thermostat.mode_options : thermostat.fan_options;
+          const option = overrides?.[value] ?? fields[key].choices[value];
+          if (!attributes.options?.includes(option))
+            throw new Error(name + ": " + fields[key].label + " does not offer “" + option + "”.");
+          add(id, "select_option", { option });
+        }
+      }
+      if (requested === "off" && control !== "off") add(entities.ha_control, "turn_off");
+      return { name, controlId: entities.ha_control, modeId: entities.mode, fanId: entities.fan_command, calls };
+    });
+  }
+
+  async waitForState(id, expected, errorMessage) {
+    for (let attempt = 0; attempt < 32; attempt++) {
+      if (this.h?.states?.[id]?.state === expected) return;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    throw new Error(errorMessage);
+  }
+
+  async apply() {
+    if (this.busy || !this.review) return;
+    let plan;
+    try {
+      plan = this.plan();
+      if (JSON.stringify(plan) !== JSON.stringify(this.review.plan))
+        throw new Error("Thermostat state changed. Review the batch again.");
+    } catch (error) {
+      this.review = null;
+      this.message = error.message;
+      this.render();
+      return;
+    }
+    this.review = null;
+    this.busy = true;
+    this.message = "Sending commands…";
+    this.render();
+    const errors = [];
+    for (const thermostat of plan) {
+      let sent = 0;
+      try {
+        for (const { domain, service, data } of thermostat.calls) {
+          if (domain !== "switch" && this.entity(thermostat.controlId).state !== "on")
+            throw new Error("HA control is off.");
+          this.entity(data.entity_id);
+          await this.h.callService(domain, service, data);
+          sent++;
+          if (service === "turn_on" && thermostat.calls.length > 1)
+            await this.waitForState(thermostat.controlId, "on", "HA control did not report enabled.");
+          // Older firmware builds construct the fan override from the current
+          // power/mode. Let the mode settle before asking those builds for fan.
+          if (data.entity_id === thermostat.modeId &&
+              thermostat.calls.some(call => call.data.entity_id === thermostat.fanId))
+            await this.waitForState(thermostat.modeId, data.option, "Mode did not report the requested value.");
+        }
+      } catch (error) {
+        errors.push(thermostat.name + " (" + sent + "/" + thermostat.calls.length + " sent): " + error.message);
+      }
+    }
+    this.busy = false;
+    this.draft = {};
+    this.message = errors.length
+      ? "Some changes may have been applied. " + errors.join(" · ")
+      : "Commands sent for " + plan.length + " thermostat" + (plan.length === 1 ? "." : "s.");
+    this.render();
+  }
+
+  render() {
+    if (!this.config) return;
+    const { fields, scopes } = FWEC2GroupCard;
+    const escape = value => String(value ?? "").replace(/[&<>"']/g, char =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+    const targets = this.targets();
+    const draftCount = Object.values(this.draft).filter(value => value !== "").length;
+    const disabled = this.busy || !targets.length ? "disabled" : "";
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host{display:block;color:#ecebe7;font-family:-apple-system,BlinkMacSystemFont,"Manrope",system-ui,sans-serif}
+        *{box-sizing:border-box}
+        article{padding:20px;border:1px solid #ffffff1a;border-radius:20px;background:linear-gradient(180deg,#1b1d22,#181a1e);box-shadow:0 18px 45px #00000047}
+        h2{font-size:17px;margin:0 0 14px} p{font-size:13px;color:#c2c0bb;line-height:1.5}
+        .scopes,.fields{display:grid;gap:6px}.scopes{grid-template-columns:repeat(3,minmax(0,1fr))}
+        .fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0 16px}
+        .field{display:grid;gap:6px;color:#c2c0bb;font-size:12px;min-width:0}.ha_control{grid-column:1/-1;color:#f2c94c}
+        .cooling_setpoint{color:#75c8ef}.heating_setpoint{color:#f0a05f}
+        button,select,input{font:inherit;color:#ecebe7;background:#232529;border:1px solid #ffffff1a;border-radius:11px;padding:10px;min-height:40px;min-width:0;color-scheme:dark}
+        button{font-size:12px;cursor:pointer}button:disabled{opacity:.45;cursor:default}
+        button[aria-pressed=true],.primary{color:#f2c94c;border-color:#f2c94c69;background:#f2c94c16}
+        footer{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+        dialog{width:min(420px,calc(100vw - 32px));border:1px solid #ffffff26;border-radius:16px;background:#1b1d22;color:#ecebe7;padding:20px}
+        dialog::backdrop{background:#000a}dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px}dd{margin:0}
+      </style>
+      <article>
+        <h2>${escape(this.config.title ?? "Thermostat Groups")}</h2>
+        <div class="scopes" role="group" aria-label="Thermostat group">
+          ${Object.entries(scopes).map(([key, label]) => `<button data-scope="${key}" aria-pressed="${this.scope === key}" ${this.busy ? "disabled" : ""}>${label}</button>`).join("")}
+        </div>
+        <p>${targets.length ? escape(targets.map(item => item.name).join(", ")) : "No thermostats in this group. Assign thermostats in the card configuration."}</p>
+        <div class="fields">
+          ${Object.entries(fields).map(([key, field]) => `
+            <label class="field ${key}">${field.label}
+              ${field.choices ? `<select data-field="${key}" ${disabled}><option value="">Keep current</option>
+                ${Object.entries(field.choices).map(([value, label]) => `<option value="${value}" ${this.draft[key] === value ? "selected" : ""}>${label}</option>`).join("")}
+              </select>` : `<input data-field="${key}" type="number" step="any" aria-label="${field.label} in Celsius" placeholder="Keep current (°C)" value="${escape(this.draft[key])}" ${disabled}>`}
+            </label>`).join("")}
+        </div>
+        ${this.message ? `<p role="status">${escape(this.message)}</p>` : ""}
+        <footer><button class="primary" id="review" ${!draftCount || disabled ? "disabled" : ""}>Review changes</button></footer>
+      </article>
+      <dialog aria-labelledby="confirm-title">
+        <h2 id="confirm-title">Confirm thermostat changes</h2>
+        ${this.review ? `<p><strong>${scopes[this.scope]}</strong> · ${targets.length} thermostat${targets.length === 1 ? "" : "s"}</p>
+          <p>${escape(targets.map(item => item.name).join(", "))}</p>
+          <dl>${Object.entries(this.draft).filter(([, value]) => value !== "").map(([key, value]) =>
+            `<dt>${fields[key].label}</dt><dd>${escape(fields[key].choices?.[value] ?? value + " °C")}</dd>`).join("")}</dl>` : ""}
+        <footer><button id="cancel" autofocus>Cancel</button><button class="primary" id="confirm">Confirm &amp; apply</button></footer>
+      </dialog>`;
+    const root = this.shadowRoot;
+    const reviewButton = root.getElementById("review");
+    for (const button of root.querySelectorAll("[data-scope]")) {
+      button.onclick = () => {
+        if (button.dataset.scope === this.scope) return;
+        this.scope = button.dataset.scope;
+        this.draft = {};
+        this.message = "";
+        this.render();
+        this.shadowRoot.querySelector('[aria-pressed="true"]')?.focus();
+      };
+    }
+    for (const input of root.querySelectorAll("[data-field]")) {
+      input.oninput = () => {
+        this.draft[input.dataset.field] = input.value;
+        reviewButton.disabled = !Object.values(this.draft).some(value => value !== "");
+      };
+    }
+    reviewButton.onclick = () => {
+      try {
+        this.review = { plan: this.plan() };
+        this.message = "";
+        this.render();
+        this.shadowRoot.querySelector("dialog").showModal();
+      } catch (error) {
+        this.message = error.message;
+        this.render();
+      }
+    };
+    const dialog = root.querySelector("dialog");
+    dialog.onclose = () => { this.review = null; reviewButton.focus(); };
+    root.getElementById("cancel").onclick = () => dialog.close();
+    root.getElementById("confirm").onclick = () => this.apply();
+  }
+}
+
+if (!customElements.get("fwec2-thermostat-group-card")) {
+  customElements.define("fwec2-thermostat-group-card", FWEC2GroupCard);
+  window.customCards.push({
+    type: "fwec2-thermostat-group-card",
+    name: "FWEC2 Thermostat Group Card",
+    description: "Review and apply thermostat settings by floor or across all configured thermostats",
+    preview: true,
+  });
+}
+
 
 
 
